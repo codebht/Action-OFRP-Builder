@@ -30,11 +30,11 @@ on:
         default: device/acer/T482L
 
       COMMON_TREE_URL:
-        description: COMMON_TREE_URL
+        description: COMMON_TREE_URL (leave blank if unused)
         required: false
 
       COMMON_PATH:
-        description: COMMON_PATH
+        description: COMMON_PATH (leave blank if unused)
         required: false
 
       DEVICE_NAME:
@@ -111,30 +111,31 @@ jobs:
 
       - name: Sync OrangeFox sources
         run: |
+          set -euo pipefail
+
           FOX_DIR="${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}"
 
-          mkdir -p "$FOX_DIR"
+          rm -rf "$FOX_DIR"
 
-          git clone "${{ github.event.inputs.SYNC_URL }}" sync
+          git clone --depth=1 \
+            "${{ github.event.inputs.SYNC_URL }}" sync
 
           cd sync
+
+          chmod +x orangefox_sync.sh
 
           ./orangefox_sync.sh \
             --branch "${{ github.event.inputs.MANIFEST_BRANCH }}" \
             --path "$FOX_DIR"
-        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-
-      - name: Verify OrangeFox sources
-        run: |
-          FOX_DIR="${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}"
-
-          echo "Checking source directory:"
-          ls -lah "$FOX_DIR"
 
           if [ ! -f "$FOX_DIR/build/envsetup.sh" ]; then
-            echo "ERROR: OrangeFox sources were not synced correctly."
+            echo "ERROR: OrangeFox source sync failed."
+            find "$FOX_DIR" -maxdepth 3 -type f | head -100
             exit 1
           fi
+
+          echo "OrangeFox sources synced successfully."
+        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
       - name: Clone device tree
         run: |
