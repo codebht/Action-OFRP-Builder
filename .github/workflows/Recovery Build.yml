@@ -12,7 +12,7 @@ on:
       MANIFEST_BRANCH:
         description: MANIFEST_BRANCH
         required: true
-        default: 11.0
+        default: "11.0"
 
       DEVICE_TREE_URL:
         description: DEVICE_TREE_URL
@@ -30,11 +30,11 @@ on:
         default: device/acer/T482L
 
       COMMON_TREE_URL:
-        description: COMMON_TREE_URL (leave blank if unused)
+        description: COMMON_TREE_URL
         required: false
 
       COMMON_PATH:
-        description: COMMON_PATH (leave blank if unused)
+        description: COMMON_PATH
         required: false
 
       DEVICE_NAME:
@@ -71,10 +71,9 @@ jobs:
         id: pwd
         run: |
           mkdir -p workspace
-          cd workspace
-          echo "workspace-folder=$(pwd)" >> "$GITHUB_OUTPUT"
+          echo "workspace-folder=$(pwd)/workspace" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare the build environment
+      - name: Prepare build environment
         run: |
           sudo apt update
           sudo apt upgrade -y
@@ -100,7 +99,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: zulu
-          java-version: '11'
+          java-version: "11"
 
       - name: Setup SSH Keys
         if: |
@@ -110,36 +109,57 @@ jobs:
         with:
           ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
 
-      - name: Sync OrangeFox sources and minimal manifest
+      - name: Sync OrangeFox sources
         run: |
-          git clone "${{ github.event.inputs.SYNC_URL }}"
+          FOX_DIR="${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}"
+
+          mkdir -p "$FOX_DIR"
+
+          git clone "${{ github.event.inputs.SYNC_URL }}" sync
+
           cd sync
 
           ./orangefox_sync.sh \
             --branch "${{ github.event.inputs.MANIFEST_BRANCH }}" \
-            --path "${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}"
+            --path "$FOX_DIR"
         working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+      - name: Verify OrangeFox sources
+        run: |
+          FOX_DIR="${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}"
+
+          echo "Checking source directory:"
+          ls -lah "$FOX_DIR"
+
+          if [ ! -f "$FOX_DIR/build/envsetup.sh" ]; then
+            echo "ERROR: OrangeFox sources were not synced correctly."
+            exit 1
+          fi
 
       - name: Clone device tree
         run: |
-          cd "${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}"
+          FOX_DIR="${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}"
+
+          mkdir -p "$FOX_DIR/device/acer"
 
           git clone \
             -b "${{ github.event.inputs.DEVICE_TREE_BRANCH }}" \
             "${{ github.event.inputs.DEVICE_TREE_URL }}" \
-            "${{ github.event.inputs.DEVICE_PATH }}"
+            "$FOX_DIR/${{ github.event.inputs.DEVICE_PATH }}"
 
       - name: Clone common tree
         if: |
           github.event.inputs.COMMON_TREE_URL != '' &&
           github.event.inputs.COMMON_PATH != ''
         run: |
-          cd "${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}"
+          FOX_DIR="${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}"
+
+          mkdir -p "$FOX_DIR/$(dirname "${{ github.event.inputs.COMMON_PATH }}")"
 
           git clone \
             -b "${{ github.event.inputs.DEVICE_TREE_BRANCH }}" \
             "${{ github.event.inputs.COMMON_TREE_URL }}" \
-            "${{ github.event.inputs.COMMON_PATH }}"
+            "$FOX_DIR/${{ github.event.inputs.COMMON_PATH }}"
 
       - name: Set Swap Space
         uses: pierotofy/set-swap-space@master
@@ -151,6 +171,7 @@ jobs:
           cd "${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}"
 
           source build/envsetup.sh
+
           export ALLOW_MISSING_DEPENDENCIES=true
 
           lunch "${{ github.event.inputs.MAKEFILE_NAME }}-eng"
@@ -164,6 +185,7 @@ jobs:
         run: |
           OUT="${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/out/target/product/${{ github.event.inputs.DEVICE_NAME }}"
 
+          echo "Recovery output:"
           ls -lah "$OUT" || true
 
       - name: Upload to Release
@@ -176,11 +198,10 @@ jobs:
           name: T482L-${{ github.run_id }}
           tag_name: ${{ github.run_id }}
           body: |
-            Recovery: TWRP / OrangeFox
             Device: Acer One 8 T4-82L
             Codename: T482L
             Device branch: A10
             Manifest: ${{ github.event.inputs.MANIFEST_BRANCH }}
-            Build target: ${{ github.event.inputs.BUILD_TARGET }}
+            Target: ${{ github.event.inputs.BUILD_TARGET }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
